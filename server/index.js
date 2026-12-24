@@ -18,14 +18,20 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DB = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.join(__dirname, 'db.json');
+const DB = process.env.DB_PATH
+  ? path.resolve(process.env.DB_PATH)
+  : process.env.VERCEL
+    ? '/tmp/swiggyy-db.json'
+    : path.join(__dirname, 'db.json');
 try { fs.mkdirSync(path.dirname(DB), { recursive: true }); } catch {}
 let db = { users: {}, sessions: {}, orders: [], bookings: [] };
 try {
   const loaded = JSON.parse(fs.readFileSync(DB, 'utf8'));
   db = { users: {}, sessions: {}, orders: [], bookings: [], ...loaded };
 } catch {}
-const save = () => fs.writeFileSync(DB, JSON.stringify(db, null, 2));
+const save = () => {
+  try { fs.writeFileSync(DB, JSON.stringify(db, null, 2)); } catch (e) { console.error('DB save skipped:', e.message); }
+};
 
 const ITEMS = {};
 restaurants.forEach(r =>
@@ -616,9 +622,9 @@ app.use('/api/*', (req, res) => {
   res.status(404).json({ error: 'API route not found' });
 });
 
-// Serve built React SPA in production (single-server deploy)
+// Serve built React SPA locally in single-server production mode (Vercel CDN serves client/dist directly)
 const CLIENT_DIST = path.resolve(__dirname, '..', 'client', 'dist');
-if (fs.existsSync(CLIENT_DIST)) {
+if (!process.env.VERCEL && fs.existsSync(CLIENT_DIST)) {
   app.use(express.static(CLIENT_DIST));
   app.get('*', (req, res) => {
     res.sendFile(path.join(CLIENT_DIST, 'index.html'));
@@ -626,6 +632,10 @@ if (fs.existsSync(CLIENT_DIST)) {
 }
 
 const PORT = Number(process.env.PORT) || 5000;
-app.listen(PORT, '0.0.0.0', () =>
-  console.log('Swiggyy API on http://localhost:' + PORT)
-);
+if (!process.env.VERCEL) {
+  app.listen(PORT, '0.0.0.0', () =>
+    console.log('Swiggyy API on http://localhost:' + PORT)
+  );
+}
+
+export default app;

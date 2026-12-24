@@ -2,7 +2,7 @@
   "name": "swiggyy-app",
   "private": true,
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "scripts": {
     "setup": "npm --prefix server install && npm --prefix client install",
