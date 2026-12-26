@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useApp } from '../store';
@@ -9,23 +9,38 @@ import { ItemStepper } from '../components/ItemStepper';
 export default function Mart() {
   const nav = useNavigate();
   const { activeAddress, setModal } = useApp();
-  const [splash, setSplash] = useState(true);
+  const [splash, setSplash] = useState(() => !sessionStorage.getItem('bd_mart_splash'));
   const [data, setData] = useState(null);
+  const [err, setErr] = useState('');
   const [cat, setCat] = useState('all');
   const [q, setQ] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
-  // Screenshot 9: Crisp BiteMart splash transition, then live 11-min grocery store
+  // Play brief BiteMart splash only once per session (eliminates repeat loading delays)
   useEffect(() => {
-    const t = setTimeout(() => setSplash(false), 950);
+    if (!splash) return;
+    sessionStorage.setItem('bd_mart_splash', '1');
+    const t = setTimeout(() => setSplash(false), 650);
     return () => clearTimeout(t);
-  }, []);
+  }, [splash]);
 
+  // Fetch full catalog once (cached) for 0ms instant category & search filtering
   useEffect(() => {
-    const t = setTimeout(() => {
-      api(`/mart?cat=${cat}&q=${encodeURIComponent(q)}`).then(setData).catch(() => {});
-    }, 150);
-    return () => clearTimeout(t);
-  }, [cat, q]);
+    let alive = true;
+    api('/mart', { cacheTtl: 60000 })
+      .then(d => { if (alive) { setData(d); setErr(''); } })
+      .catch(e => { if (alive) setErr(e.message); });
+    return () => { alive = false; };
+  }, [reloadKey]);
+
+  const items = useMemo(() => {
+    if (!data?.items) return null;
+    const ql = q.trim().toLowerCase();
+    return data.items.filter(i =>
+      (cat === 'all' || i.cat === cat) &&
+      (!ql || i.name.toLowerCase().includes(ql) || i.cat.toLowerCase().includes(ql))
+    );
+  }, [data, cat, q]);
 
   return (
     <div className="screen mart-screen">
@@ -58,9 +73,11 @@ export default function Mart() {
             <input
               type="search"
               placeholder="Search milk, veggies, snacks, oil…"
+              aria-label="Search groceries"
               value={q}
               onChange={e => setQ(e.target.value)}
             />
+            {q && <button className="sp-clear" onClick={() => setQ('')} aria-label="Clear search">✕</button>}
           </div>
 
           <div className="mart-banner">
@@ -77,6 +94,7 @@ export default function Mart() {
               <button
                 key={c.id}
                 className={`chip ${cat === c.id ? 'on-blue' : ''}`}
+                aria-pressed={cat === c.id}
                 onClick={() => setCat(c.id)}
               >
                 {c.emoji} {c.label}
@@ -84,8 +102,23 @@ export default function Mart() {
             ))}
           </div>
 
+          {err && (
+            <div className="err-box" role="alert">
+              <span>{err}</span>
+              <button className="chip" onClick={() => setReloadKey(k => k + 1)}>Retry</button>
+            </div>
+          )}
+
+          {items && !items.length && (
+            <div className="empty compact">
+              <span aria-hidden="true">🧺</span>
+              <h3>No groceries matched</h3>
+              <button className="btn lnk" onClick={() => { setQ(''); setCat('all'); }}>Reset filters</button>
+            </div>
+          )}
+
           <div className="mart-grid">
-            {data?.items?.map(item => (
+            {items?.map(item => (
               <div key={item.id} className="mart-card">
                 <div className="mc-art">
                   <FoodVisual type={item.visual} size="sm" />
@@ -105,7 +138,7 @@ export default function Mart() {
               </div>
             ))}
           </div>
-          {!data && <div className="skel-list"><div className="skel-card" /><div className="skel-card" /></div>}
+          {!data && !err && <div className="skel-list"><div className="skel-card" /><div className="skel-card" /></div>}
         </div>
       )}
     </div>

@@ -11,11 +11,16 @@ export default function Orders() {
   const { user, replaceCartBulk, notify } = useApp();
   const [list, setList] = useState(null);
   const [err, setErr] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!user) return;
-    api('/orders').then(setList).catch(e => setErr(e.message));
-  }, [user]);
+    let alive = true;
+    api('/orders')
+      .then(d => { if (alive) { setList(d); setErr(''); } })
+      .catch(e => { if (alive) setErr(e.message); });
+    return () => { alive = false; };
+  }, [user, reloadKey]);
 
   const reorder = async (e, id) => {
     e.preventDefault();
@@ -41,10 +46,18 @@ export default function Orders() {
           <div className="empty">
             <span aria-hidden="true">🧾</span>
             <h3>Log in to view orders</h3>
-            <Link to="/login" className="btn btn-org lnk">Log in</Link>
+            <Link to="/login" state={{ next: '/orders' }} className="btn btn-org lnk">Log in</Link>
           </div>
         )}
-        {err && <p className="err" role="alert">{err}</p>}
+        {err && (
+          <div className="err-box" role="alert">
+            <span>{err}</span>
+            <button className="chip" onClick={() => setReloadKey(k => k + 1)}>Retry</button>
+          </div>
+        )}
+        {user && !list && !err && (
+          <div className="skel-list"><div className="skel-card" /><div className="skel-card" /></div>
+        )}
         {user && list && !list.length && (
           <div className="empty">
             <span aria-hidden="true">🧾</span>
@@ -78,10 +91,12 @@ export default function Orders() {
 export function Track() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { notify } = useApp();
+  const { replaceCartBulk, notify } = useApp();
   const [o, setO] = useState(null);
   const [err, setErr] = useState('');
+  const [busyCancel, setBusyCancel] = useState(false);
   const prevStatusRef = useRef(null);
+  const timerRef = useRef(null);
 
   const load = () => {
     api('/orders/' + id)
@@ -91,28 +106,64 @@ export function Track() {
         }
         prevStatusRef.current = data.status;
         setO(data);
+        setErr('');
+        // Stop polling once order reaches terminal state (Delivered or Cancelled)
+        if ((data.status === 4 || data.status < 0) && timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
       })
       .catch(e => setErr(e.message));
   };
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 3000);
-    return () => clearInterval(t);
+    timerRef.current = setInterval(load, 3000);
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
   }, [id]);
 
   const cancel = async () => {
+    setBusyCancel(true);
     try {
       const updated = await api(`/orders/${id}/cancel`, { method: 'POST' });
       setO(updated);
+      if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
       notify('Order cancelled' + (updated.freeCashUsed ? ' · Free Cash refunded' : ''), 'info');
     } catch (e) {
       setErr(e.message);
     }
+    setBusyCancel(false);
   };
 
-  if (err && !o) return <p className="pad err" role="alert">{err}</p>;
-  if (!o) return <p className="pad mu">Loading order tracking…</p>;
+  const reorder = async () => {
+    try {
+      const data = await api(`/orders/${id}/reorder`, { method: 'POST' });
+      replaceCartBulk(data.rid, data.rname, data.vertical, data.items);
+      notify('Order items added to cart', 'ok');
+      nav('/cart');
+    } catch (e) {
+      notify(e.message, 'err');
+    }
+  };
+
+  if (err && !o) {
+    return (
+      <div className="screen">
+        <header className="simple-head">
+          <button className="ib-plain" onClick={() => nav('/orders')} aria-label="Back to orders">←</button>
+          <h2>Order Tracking</h2>
+        </header>
+        <div className="empty">
+          <span aria-hidden="true">⚠️</span>
+          <p className="err" role="alert">{err}</p>
+          <button className="btn btn-org lnk" onClick={load}>Retry</button>
+        </div>
+      </div>
+    );
+  }
+  if (!o) return <div className="pad skel-list"><div className="skel-card" /><div className="skel-card" /></div>;
 
   const pos = o.status < 0 ? 5 : 8 + o.status * 21;
 
@@ -146,12 +197,25 @@ export function Track() {
         <div className="box ord left">
           <b>🧑 {o.rider}</b>
           <div className="mu">Delivery partner · {o.address}</div>
-          {o.freeCashUsed > 0 && <div className="off" style={{ marginTop: 4 }}>Free Cash used: ₹{o.freeCashUsed}</div>}
+          {o.freeCashUsed > 0 && <div className="off" style={{ marginTop: 4 }}>Free Cash used: ₹{o.freeCashUsed}{o.status < 0 ? ' (refunded)' : ''}</div>}
           {o.instructions && <div className="mu" style={{ marginTop: 4 }}>Note: {o.instructions}</div>}
+        </div>
+        <div className="box bill left">
+          {o.lines?.map(l => (
+            <div key={l.id}><span>{l.name} × {l.qty}</span><span>₹{l.price * l.qty}</span></div>
+          ))}
+          {o.disc > 0 && <div className="disc-row"><span>Coupon discount</span><span>−₹{o.disc}</span></div>}
+          {o.freeCashUsed > 0 && <div className="disc-row"><span>Free Cash</span><span>−₹{o.freeCashUsed}</span></div>}
+          <div className="tt"><span>Total Paid</span><span>₹{o.total}</span></div>
         </div>
         {err && <p className="err" role="alert">{err}</p>}
         {o.status >= 0 && o.status < 2 && (
-          <button className="btn dg" onClick={cancel}>Cancel Order</button>
+          <button className="btn dg" onClick={cancel} disabled={busyCancel}>
+            {busyCancel ? 'Cancelling…' : 'Cancel Order'}
+          </button>
+        )}
+        {(o.status === 4 || o.status < 0) && (
+          <button className="btn btn-org" onClick={reorder}>↻ Order Again</button>
         )}
       </div>
     </div>

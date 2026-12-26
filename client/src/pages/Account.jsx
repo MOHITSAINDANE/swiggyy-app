@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useApp } from '../store';
@@ -23,9 +23,18 @@ export default function Account() {
   const [name, setName] = useState(user?.name || '');
   const [msg, setMsg] = useState('');
 
+  useEffect(() => {
+    if (user?.name) setName(user.name);
+  }, [user?.name]);
+
   const save = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setMsg('Name cannot be empty');
+      return;
+    }
     try {
-      const u = await api('/me', { method: 'PUT', body: { name } });
+      const u = await api('/me', { method: 'PUT', body: { name: trimmed } });
       setUser(u);
       setMsg('Profile saved');
       notify('Profile updated', 'ok');
@@ -82,6 +91,18 @@ export default function Account() {
             )}
           </>
         )}
+
+        <h3>Quick Links</h3>
+        <div className="box">
+          <Link className="it btn-row" to="/orders">
+            <div><b>Your Orders</b><div className="mu">Live tracking, bills &amp; 1-tap reorder</div></div>
+            <span>›</span>
+          </Link>
+          <Link className="it btn-row" to="/dineout">
+            <div><b>Dineout Reservations</b><div className="mu">Manage booked restaurant tables</div></div>
+            <span>›</span>
+          </Link>
+        </div>
 
         <h3>App Settings</h3>
         <div className="box">

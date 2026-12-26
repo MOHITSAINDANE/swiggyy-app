@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api, token, setToken } from './api';
+import { api, token, setToken, clearCache } from './api';
 
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
@@ -96,6 +96,7 @@ export function Provider({ children }) {
   }, []);
 
   const login = useCallback((t, u) => {
+    clearCache();
     setToken(t);
     setUser(u);
     setGuest(false);
@@ -113,6 +114,7 @@ export function Provider({ children }) {
   }, [notify]);
 
   const logout = useCallback(() => {
+    clearCache();
     setToken(null);
     setUser(null);
     setGuest(false);
@@ -161,6 +163,16 @@ export function Provider({ children }) {
       setActiveAddrId(item.id);
     }
     notify('Address saved', 'ok');
+  }, [user, notify]);
+
+  const updateAddress = useCallback(async (id, payload) => {
+    if (user) {
+      const list = await api('/addresses/' + id, { method: 'PUT', body: payload });
+      setAddresses(list);
+    } else {
+      setAddresses(prev => prev.map(a => (a.id === id ? { ...a, ...payload } : a)));
+    }
+    notify('Address updated', 'ok');
   }, [user, notify]);
 
   const deleteAddress = useCallback(async (id) => {
@@ -327,6 +339,7 @@ export function Provider({ children }) {
     activeAddress,
     selectAddress,
     addAddress,
+    updateAddress,
     deleteAddress,
     favorites,
     toggleFavorite,

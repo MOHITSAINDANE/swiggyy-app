@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useApp } from '../store';
 import { useCountdown } from '../hooks/useCountdown';
@@ -15,6 +15,8 @@ const COUNTRIES = [
 export default function Login() {
   const { user, login, enterGuest, setModal, notify } = useApp();
   const nav = useNavigate();
+  const loc = useLocation();
+  const nextPath = loc.state?.next || null;
 
   const [step, setStep] = useState(0); // 0 = phone, 1 = otp
   const [country, setCountry] = useState(COUNTRIES[0]);
@@ -34,7 +36,7 @@ export default function Login() {
     if (step === 1) boxRefs.current[0]?.focus();
   }, [step]);
 
-  if (user) return <Navigate to="/" replace />;
+  if (user) return <Navigate to={nextPath || '/'} replace />;
 
   const validPhone = /^[6-9][0-9]{9}$/.test(phone);
   const otpString = digits.join('');
@@ -71,7 +73,8 @@ export default function Login() {
     try {
       const d = await api('/auth/verify', { method: 'POST', body: { phone, otp: code, name } });
       login(d.token, d.user);
-      nav('/location', { state: { fromLogin: true } });
+      if (nextPath) nav(nextPath, { replace: true });
+      else nav('/location', { state: { fromLogin: true } });
     } catch (e) {
       setErr(e.message);
     }

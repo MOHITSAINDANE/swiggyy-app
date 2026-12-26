@@ -11,6 +11,7 @@ export default function Location() {
     activeAddress,
     selectAddress,
     addAddress,
+    updateAddress,
     deleteAddress,
     locationMode,
     setModal,
@@ -20,6 +21,7 @@ export default function Location() {
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState([]);
   const [showAdd, setShowAdd] = useState(false);
+  const [editingId, setEditingId] = useState(null);
   const [menuOpenId, setMenuOpenId] = useState(null);
   const [form, setForm] = useState({ label: 'Home', address: '', landmark: '', city: 'Nashik', pincode: '' });
   const [err, setErr] = useState('');
@@ -35,10 +37,10 @@ export default function Location() {
   useEffect(() => {
     const ctrl = new AbortController();
     const t = setTimeout(() => {
-      api(`/locations/search?q=${encodeURIComponent(query)}`)
+      api(`/locations/search?q=${encodeURIComponent(query)}`, { signal: ctrl.signal, cacheTtl: 60000 })
         .then(setSuggestions)
         .catch(() => {});
-    }, 180);
+    }, query ? 150 : 0);
     return () => { clearTimeout(t); ctrl.abort(); };
   }, [query]);
 
@@ -62,14 +64,42 @@ export default function Location() {
     nav('/');
   };
 
+  const openEdit = (addr) => {
+    setMenuOpenId(null);
+    setEditingId(addr.id);
+    setForm({
+      label: addr.label || 'Home',
+      address: addr.address || '',
+      landmark: addr.landmark || '',
+      city: addr.city || 'Nashik',
+      pincode: addr.pincode || '',
+    });
+    setErr('');
+    setShowAdd(true);
+  };
+
+  const openNew = () => {
+    setEditingId(null);
+    setForm({ label: 'Home', address: '', landmark: '', city: 'Nashik', pincode: '' });
+    setErr('');
+    setShowAdd(true);
+  };
+
   const saveNew = async (e) => {
     e.preventDefault();
     if (!form.address.trim()) return setErr('Enter full street address');
+    if (form.pincode && !/^\d{6}$/.test(form.pincode.trim())) return setErr('Pincode must be 6 digits');
     setErr('');
-    await addAddress({ ...form, isDefault: true });
-    setShowAdd(false);
+    if (editingId) {
+      await updateAddress(editingId, form);
+      setShowAdd(false);
+      setEditingId(null);
+    } else {
+      await addAddress({ ...form, isDefault: true });
+      setShowAdd(false);
+      nav('/');
+    }
     setForm({ label: 'Home', address: '', landmark: '', city: 'Nashik', pincode: '' });
-    nav('/');
   };
 
   const locEnabled = locationMode && locationMode !== 'denied';
@@ -99,7 +129,7 @@ export default function Location() {
             <span className={`mini-toggle ${locEnabled ? 'on' : ''}`} aria-hidden="true"><i /></span>
             <span>Turn on<br />Location</span>
           </button>
-          <button className="loc-tile" onClick={() => setShowAdd(true)}>
+          <button className="loc-tile" onClick={openNew}>
             <span className="tile-plus" aria-hidden="true">＋</span>
             <span>Add New<br />Address</span>
           </button>
@@ -136,6 +166,7 @@ export default function Location() {
               {menuOpenId === addr.id && (
                 <div className="addr-menu">
                   <button onClick={() => { setMenuOpenId(null); pickSaved(addr); }}>Set as default</button>
+                  <button onClick={() => openEdit(addr)}>Edit address</button>
                   <button onClick={() => {
                     navigator.clipboard?.writeText(addr.address).catch(() => {});
                     notify('Address copied', 'ok');
@@ -164,11 +195,11 @@ export default function Location() {
       </div>
 
       {showAdd && (
-        <div className="ov" onClick={() => setShowAdd(false)}>
+        <div className="ov" onClick={() => { setShowAdd(false); setEditingId(null); }}>
           <form className="sheet" onSubmit={saveNew} onClick={e => e.stopPropagation()}>
             <div className="row">
-              <h3>Add New Address</h3>
-              <button type="button" className="ib-sm" onClick={() => setShowAdd(false)}>✕</button>
+              <h3>{editingId ? 'Edit Address' : 'Add New Address'}</h3>
+              <button type="button" className="ib-sm" onClick={() => { setShowAdd(false); setEditingId(null); }}>✕</button>
             </div>
             <div className="chips">
               {['Home', 'Work', 'Other'].map(lbl => (
@@ -197,7 +228,7 @@ export default function Location() {
               </label>
             </div>
             {err && <p className="err">{err}</p>}
-            <button className="btn btn-org">Save &amp; Select Address</button>
+            <button className="btn btn-org">{editingId ? 'Update Address' : 'Save & Select Address'}</button>
           </form>
         </div>
       )}

@@ -36,7 +36,6 @@ export default function Home() {
   } = useApp();
 
   const [homeData, setHomeData] = useState(null);
-  const [restaurants, setRestaurants] = useState(null);
   const [q, setQ] = useState('');
   const [cuisine, setCuisine] = useState('');
   const [subTab, setSubTab] = useState('all');
@@ -70,28 +69,65 @@ export default function Home() {
     }
   }, [seenExplore, notifPerm, setModal]);
 
-  // Load Home aggregate data
-  useEffect(() => {
-    api('/home').then(setHomeData).catch(() => {});
-  }, []);
+  // Load Home aggregate & full restaurant catalog once (cached) for 0ms instant filtering
+  const [allRestaurants, setAllRestaurants] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
-  // Fetch filtered restaurants with abort-safety
   useEffect(() => {
     let alive = true;
+    api('/home', { cacheTtl: 60000 })
+      .then(d => { if (alive) setHomeData(d); })
+      .catch(() => {});
+    api('/restaurants', { cacheTtl: 60000 })
+      .then(d => { if (alive) { setAllRestaurants(d); setErr(''); } })
+      .catch(e => { if (alive) setErr(e.message); });
+    return () => { alive = false; };
+  }, [reloadKey]);
+
+  // Instant 0ms client-side filtering via useMemo (no artificial delay or flicker!)
+  const restaurants = useMemo(() => {
+    if (!allRestaurants) return null;
+    const ql = q.trim().toLowerCase();
+    let list = allRestaurants.filter(r => {
+      if (cuisine && !r.cuisines.includes(cuisine)) return false;
+      if (vegOnly && !r.veg && !(r.vegCount > 0)) return false;
+      if (subTab === '99store' && !homeData?.ninetyNinePreview?.some(i => i.rid === r.id) && r.maxDisc < 40 && !r.offer?.includes('99') && r.forTwo > 300) return false;
+      if (subTab === 'offers' && r.discountPct < 40) return false;
+      if (subTab === 'party' && !r.isParty) return false;
+      if (subTab === 'bolt' && !r.isBolt) return false;
+      if (subTab === 'train' && !r.isTrain) return false;
+      if (segFilter === 'min100' && r.maxDisc < 100 && r.discountPct < 50) return false;
+      if (segFilter === 'fast' && r.eta > 25) return false;
+      if (ql && !(r.name + ' ' + r.cuisines.join(' ') + ' ' + (r.offer || '')).toLowerCase().includes(ql)) return false;
+      return true;
+    });
+    if (segFilter === 'fast') list = [...list].sort((a, b) => a.eta - b.eta);
+    else if (segFilter === 'min100') list = [...list].sort((a, b) => b.maxDisc - a.maxDisc);
+    return list;
+  }, [allRestaurants, q, cuisine, vegOnly, subTab, segFilter, homeData]);
+
+  // Keep search accurate for dish names by syncing server search on typed query (debounced + AbortController)
+  const [serverDishHits, setServerDishHits] = useState(null);
+  useEffect(() => {
+    const trimmed = q.trim();
+    if (!trimmed) { setServerDishHits(null); return; }
+    const ctrl = new AbortController();
     const t = setTimeout(() => {
       const params = new URLSearchParams({
-        q,
+        q: trimmed,
         cuisine,
         veg: vegOnly ? '1' : '0',
         tab: subTab,
         filter: segFilter,
       });
-      api('/restaurants?' + params.toString())
-        .then(d => { if (alive) { setRestaurants(d); setErr(''); } })
-        .catch(e => { if (alive) setErr(e.message); });
-    }, 180);
-    return () => { alive = false; clearTimeout(t); };
+      api('/restaurants?' + params.toString(), { signal: ctrl.signal })
+        .then(d => { setServerDishHits(d); setErr(''); })
+        .catch(e => { if (e.name !== 'AbortError') setErr(e.message); });
+    }, 150);
+    return () => { ctrl.abort(); clearTimeout(t); };
   }, [q, cuisine, vegOnly, subTab, segFilter]);
+
+  const visibleRestaurants = q.trim() && serverDishHits ? serverDishHits : restaurants;
 
   // Sticky white sub-tab bar on scroll (mirrors Screenshot 8!)
   const onScroll = (e) => {
@@ -99,10 +135,14 @@ export default function Home() {
   };
 
   const dealCards = useMemo(() => {
-    if (!restaurants) return [];
-    if (segFilter === 'fast') return [...restaurants].sort((a, b) => a.eta - b.eta).slice(0, 8);
-    return [...restaurants].sort((a, b) => b.maxDisc - a.maxDisc).slice(0, 8);
-  }, [restaurants, segFilter]);
+    if (!allRestaurants) return [];
+    const pool = vegOnly ? allRestaurants.filter(r => r.veg || r.vegCount > 0) : allRestaurants;
+    if (segFilter === 'fast') return [...pool].sort((a, b) => a.eta - b.eta).slice(0, 8);
+    return [...pool].sort((a, b) => b.maxDisc - a.maxDisc).slice(0, 8);
+  }, [allRestaurants, segFilter, vegOnly]);
+
+  const hasActiveFilters = !!(q.trim() || cuisine || vegOnly || subTab !== 'all');
+  const resetFilters = () => { setQ(''); setCuisine(''); setSubTab('all'); setVegOnly(false); };
 
   const handleSubTab = (id) => {
     if (id === 'train') return nav('/train');
@@ -324,6 +364,38 @@ export default function Home() {
           </div>
         )}
 
+        {/* Quick 99 Store dishes preview when user selects 99 Store sub-tab */}
+        {subTab === '99store' && homeData?.ninetyNinePreview?.length > 0 && (
+          <section className="store99-card">
+            <div className="s99-head">
+              <div>
+                <div className="s99-logo"><span>99</span> store</div>
+                <p className="s99-sub">✔ Quick-add ₹99 dishes right here</p>
+              </div>
+              <Link to="/99store" className="view-all">View All ›</Link>
+            </div>
+            <div className="hscroll s99-row">
+              {homeData.ninetyNinePreview.map(item => (
+                <div key={item.id} className="s99-item">
+                  <div className="s99-pic">
+                    <FoodVisual type={item.visual} size="sm" />
+                    <div className="s99-add">
+                      <ItemStepper rid={item.rid} rname={item.rname} item={item} compact />
+                    </div>
+                  </div>
+                  <div className="s99-info">
+                    <div className="s99-title">
+                      <VegIcon veg={item.veg} triangle={!item.veg} />
+                      <span className="trunc">{item.name}</span>
+                    </div>
+                    <div className="s99-price"><del>₹{item.mrp}</del><mark>₹{item.price}</mark></div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Screenshot 8: 99 Store Dedicated Section */}
         {showDealsSection && homeData?.ninetyNinePreview?.length > 0 && (
           <section className="store99-card">
@@ -398,25 +470,34 @@ export default function Home() {
             <h3>
               {q ? `Results for "${q}"` : cuisine ? `${cuisine} places` : subTab === 'all' ? 'All restaurants nearby' : `${SUB_TABS.find(t => t.id === subTab)?.label} picks`}
             </h3>
-            {restaurants && <span className="mu">{restaurants.length} open</span>}
+            <div className="row2" style={{ gap: 8 }}>
+              {hasActiveFilters && <button className="clear-link" onClick={resetFilters}>Clear all</button>}
+              {visibleRestaurants && <span className="mu">{visibleRestaurants.length} open</span>}
+            </div>
           </div>
 
-          {err && <p className="err" role="alert">{err}</p>}
-          {!restaurants && !err && (
+          {err && (
+            <div className="err-box" role="alert">
+              <span>{err}</span>
+              <button className="chip" onClick={() => setReloadKey(k => k + 1)}>Retry</button>
+            </div>
+          )}
+          {!visibleRestaurants && !err && (
             <div className="skel-list">
               {[1, 2, 3].map(i => <div key={i} className="skel-card" />)}
             </div>
           )}
-          {restaurants && !restaurants.length && (
+          {visibleRestaurants && !visibleRestaurants.length && (
             <div className="empty compact">
               <span aria-hidden="true">🍽️</span>
               <h3>No matching restaurants</h3>
               <p className="mu">Try clearing filters or switching off Pure Veg.</p>
-              <button className="btn lnk" onClick={() => { setQ(''); setCuisine(''); setSubTab('all'); setVegOnly(false); }}>Reset filters</button>
+              <button className="btn lnk" onClick={resetFilters}>Reset filters</button>
             </div>
           )}
 
-          {restaurants?.map(r => {
+          <div className="rest-grid">
+          {visibleRestaurants?.map(r => {
             const fav = favorites.includes(r.id);
             return (
               <div key={r.id} className="rest-card">
@@ -450,6 +531,7 @@ export default function Home() {
               </div>
             );
           })}
+          </div>
         </section>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { useApp } from './store';
 import { BottomNav } from './components/BottomNav';
@@ -27,9 +28,29 @@ function Shell({ withNav = true }) {
 }
 
 export default function App() {
+  const [wide, setWide] = useState(() => {
+    try { return localStorage.getItem('bd_wide') === '1'; } catch { return false; }
+  });
+
+  const toggleWide = () => {
+    setWide(v => {
+      const next = !v;
+      try { localStorage.setItem('bd_wide', next ? '1' : '0'); } catch {}
+      return next;
+    });
+  };
+
   return (
-    <div className="stage">
-      <div className="phone">
+    <div className={`stage ${wide ? 'stage-wide' : ''}`}>
+      <button
+        className="view-toggle"
+        onClick={toggleWide}
+        aria-pressed={wide}
+        title="Switch between Mobile and Desktop responsive preview"
+      >
+        {wide ? '📱 Mobile View' : '💻 Desktop View'}
+      </button>
+      <div className={`phone ${wide ? 'wide' : ''}`}>
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route element={<Shell withNav={false} />}>
