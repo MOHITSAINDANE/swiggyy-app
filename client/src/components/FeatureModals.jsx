@@ -5,7 +5,7 @@ import { useApp } from '../store';
 import { LocationPermissionModal, NotificationPermissionModal } from './PermissionModals';
 
 export function GlobalModals() {
-  const { modal, setModal, pendingCartItem, setPendingCartItem, confirmReplaceCart, toast } = useApp();
+  const { modal, setModal, pendingCartItem, setPendingCartItem, confirmReplaceCart, toast, dismissToast } = useApp();
 
   useEffect(() => {
     const onKey = (e) => {
@@ -46,7 +46,8 @@ export function GlobalModals() {
 
       {toast && (
         <div className={`toast toast-${toast.tone}`} role="status" aria-live="polite">
-          {toast.msg}
+          <span className="toast-msg">{toast.msg}</span>
+          <button className="toast-x" onClick={dismissToast} aria-label="Dismiss notification">✕</button>
         </div>
       )}
     </>

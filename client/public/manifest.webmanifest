@@ -1,0 +1,18 @@
+{
+  "name": "Swiggyy — Food, Grocery & Dining",
+  "short_name": "Swiggyy",
+  "description": "Mobile-first food delivery, 11-min groceries & table booking demo app.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FC8019",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

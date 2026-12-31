@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { useApp } from './store';
 import { BottomNav } from './components/BottomNav';
@@ -28,20 +27,9 @@ function Shell({ withNav = true }) {
 }
 
 export default function App() {
-  // Default to TRUE responsive edge-to-edge layout across phones, tablets & desktop
-  const [phonePreview, setPhonePreview] = useState(false);
-
   return (
-    <div className={`stage ${phonePreview ? 'stage-preview' : ''}`}>
-      <button
-        className="view-toggle"
-        onClick={() => setPhonePreview(v => !v)}
-        aria-pressed={phonePreview}
-        title="Toggle mobile frame preview on desktop"
-      >
-        {phonePreview ? '🖥 Full Responsive' : '📱 Phone Preview'}
-      </button>
-      <div className={`app-shell ${phonePreview ? 'phone-preview' : ''}`}>
+    <div className="stage mobile-only-stage">
+      <div className="app-shell mobile-app-shell">
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route element={<Shell withNav={false} />}>

@@ -54,6 +54,8 @@ export function Provider({ children }) {
     }
   }, [notifPerm]);
 
+  const dismissToast = useCallback(() => setToast(null), []);
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 2800);
@@ -401,6 +403,7 @@ export function Provider({ children }) {
     setModal,
     toast,
     notify,
+    dismissToast,
     voiceQuery,
     setVoiceQuery,
   };
