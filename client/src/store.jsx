@@ -40,6 +40,7 @@ export function Provider({ children }) {
   const [vegOnly, setVegOnly] = useState(() => readLS('bd_veg', false));
   const [seenExplore, setSeenExplore] = useState(() => readLS('bd_seen_explore', false));
   const [trainContext, setTrainContext] = useState(() => readLS('bd_train', null));
+  const [ordersCache, setOrdersCache] = useState(() => readLS('bd_orders', []));
 
   // Global overlays & toasts
   const [modal, setModal] = useState(null); // 'location' | 'notif' | 'recap' | 'reward' | 'menu' | 'voice' | 'requestAddr' | {type:'legal', doc}
@@ -70,6 +71,7 @@ export function Provider({ children }) {
   useEffect(() => { localStorage.setItem('bd_veg', JSON.stringify(vegOnly)); }, [vegOnly]);
   useEffect(() => { localStorage.setItem('bd_seen_explore', JSON.stringify(seenExplore)); }, [seenExplore]);
   useEffect(() => { localStorage.setItem('bd_train', JSON.stringify(trainContext)); }, [trainContext]);
+  useEffect(() => { localStorage.setItem('bd_orders', JSON.stringify(ordersCache)); }, [ordersCache]);
   useEffect(() => {
     localStorage.setItem('bd_theme', JSON.stringify(theme));
     document.documentElement.dataset.theme = theme;
@@ -313,6 +315,42 @@ export function Provider({ children }) {
   const count = useMemo(() => Object.values(cart.items).reduce((a, b) => a + b.q, 0), [cart]);
   const subtotal = useMemo(() => Object.values(cart.items).reduce((a, b) => a + b.p * b.q, 0), [cart]);
 
+  const saveOrderLocal = useCallback((order) => {
+    if (!order?.id) return;
+    setOrdersCache(prev => {
+      const rest = prev.filter(o => o.id !== order.id);
+      return [order, ...rest].slice(0, 30);
+    });
+  }, []);
+
+  const mergeServerOrders = useCallback((serverList = []) => {
+    setOrdersCache(prev => {
+      const map = new Map();
+      prev.forEach(o => map.set(o.id, o));
+      serverList.forEach(o => map.set(o.id, o));
+      return Array.from(map.values())
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        .slice(0, 30);
+    });
+  }, []);
+
+  const markOrderCancelledLocal = useCallback((id) => {
+    let refunded = 0;
+    setOrdersCache(prev => prev.map(o => {
+      if (o.id !== id || o.cancelled) return o;
+      refunded = o.freeCashUsed || 0;
+      return { ...o, cancelled: true, status: -1 };
+    }));
+    if (refunded > 0) {
+      setUser(u => {
+        if (!u) return u;
+        const hist = [{ id: 'fc_ref_' + id, label: `Refund · ${id}`, amount: refunded, ts: Date.now() }, ...(u.freeCashHistory || [])];
+        return { ...u, freeCash: (u.freeCash ?? 0) + refunded, freeCashHistory: hist };
+      });
+    }
+    return refunded;
+  }, []);
+
   const isAllowed = !!user || guest;
 
   const value = {
@@ -355,6 +393,10 @@ export function Provider({ children }) {
     setSeenExplore,
     trainContext,
     setTrainContext,
+    ordersCache,
+    saveOrderLocal,
+    mergeServerOrders,
+    markOrderCancelledLocal,
     modal,
     setModal,
     toast,

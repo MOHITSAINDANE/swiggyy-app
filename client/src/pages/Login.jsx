@@ -25,6 +25,7 @@ export default function Login() {
   const [name, setName] = useState('');
   const [digits, setDigits] = useState(['', '', '', '', '', '']);
   const [demoOtp, setDemoOtp] = useState('');
+  const [otpToken, setOtpToken] = useState('');
   const [channelMsg, setChannelMsg] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -51,6 +52,7 @@ export default function Login() {
     try {
       const d = await api('/auth/otp', { method: 'POST', body: { phone, channel } });
       setDemoOtp(d.demoOtp);
+      setOtpToken(d.otpToken || '');
       setChannelMsg(d.message);
       setDigits(['', '', '', '', '', '']);
       setStep(1);
@@ -71,7 +73,7 @@ export default function Login() {
     setErr('');
     setBusy(true);
     try {
-      const d = await api('/auth/verify', { method: 'POST', body: { phone, otp: code, name } });
+      const d = await api('/auth/verify', { method: 'POST', body: { phone, otp: code, name, otpToken } });
       login(d.token, d.user);
       if (nextPath) nav(nextPath, { replace: true });
       else nav('/location', { state: { fromLogin: true } });

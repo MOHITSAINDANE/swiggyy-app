@@ -5,12 +5,13 @@ import { useApp } from '../store';
 import { VerticalTabs } from '../components/VerticalTabs';
 import { BrandMark, FoodVisual } from '../components/FoodVisual';
 import { ItemStepper } from '../components/ItemStepper';
+import { martCategories, martItems } from '../data/catalog';
 
 export default function Mart() {
   const nav = useNavigate();
   const { activeAddress, setModal } = useApp();
   const [splash, setSplash] = useState(() => !sessionStorage.getItem('bd_mart_splash'));
-  const [data, setData] = useState(null);
+  const [data, setData] = useState({ eta: 11, categories: martCategories, items: martItems });
   const [err, setErr] = useState('');
   const [cat, setCat] = useState('all');
   const [q, setQ] = useState('');
@@ -28,8 +29,8 @@ export default function Mart() {
   useEffect(() => {
     let alive = true;
     api('/mart', { cacheTtl: 60000 })
-      .then(d => { if (alive) { setData(d); setErr(''); } })
-      .catch(e => { if (alive) setErr(e.message); });
+      .then(d => { if (alive && d?.items?.length) { setData(d); setErr(''); } })
+      .catch(() => {});
     return () => { alive = false; };
   }, [reloadKey]);
 

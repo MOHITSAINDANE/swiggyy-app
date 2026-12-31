@@ -4,10 +4,11 @@ import { api } from '../api';
 import { useApp } from '../store';
 import { FoodVisual, VegIcon } from '../components/FoodVisual';
 import { ItemStepper } from '../components/ItemStepper';
+import { get99Items, getEatRightItems, restaurantSummaries, trainStations } from '../data/catalog';
 
 export function Store99() {
   const nav = useNavigate();
-  const [allItems, setAllItems] = useState(null);
+  const [allItems, setAllItems] = useState(() => get99Items());
   const [veg, setVeg] = useState(false);
   const [q, setQ] = useState('');
   const [err, setErr] = useState('');
@@ -16,8 +17,8 @@ export function Store99() {
   useEffect(() => {
     let alive = true;
     api('/99store', { cacheTtl: 60000 })
-      .then(d => { if (alive) { setAllItems(d); setErr(''); } })
-      .catch(e => { if (alive) setErr(e.message); });
+      .then(d => { if (alive && Array.isArray(d) && d.length) { setAllItems(d); setErr(''); } })
+      .catch(() => {});
     return () => { alive = false; };
   }, [reloadKey]);
 
@@ -100,7 +101,7 @@ export function Store99() {
 export function Bolt() {
   const nav = useNavigate();
   const { favorites, toggleFavorite, vegOnly, setVegOnly } = useApp();
-  const [allList, setAllList] = useState(null);
+  const [allList, setAllList] = useState(() => restaurantSummaries.filter(r => r.isBolt).sort((a, b) => a.eta - b.eta));
   const [q, setQ] = useState('');
   const [err, setErr] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
@@ -108,8 +109,8 @@ export function Bolt() {
   useEffect(() => {
     let alive = true;
     api('/restaurants?tab=bolt&filter=fast', { cacheTtl: 60000 })
-      .then(d => { if (alive) { setAllList(d); setErr(''); } })
-      .catch(e => { if (alive) setErr(e.message); });
+      .then(d => { if (alive && Array.isArray(d) && d.length) { setAllList(d); setErr(''); } })
+      .catch(() => {});
     return () => { alive = false; };
   }, [reloadKey]);
 
@@ -181,15 +182,15 @@ export function EatRight() {
   const nav = useNavigate();
   const [maxCal, setMaxCal] = useState(600);
   const [veg, setVeg] = useState(false);
-  const [allItems, setAllItems] = useState(null);
+  const [allItems, setAllItems] = useState(() => getEatRightItems());
   const [err, setErr] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let alive = true;
     api('/eatright?maxCal=999', { cacheTtl: 60000 })
-      .then(d => { if (alive) { setAllItems(d); setErr(''); } })
-      .catch(e => { if (alive) setErr(e.message); });
+      .then(d => { if (alive && Array.isArray(d) && d.length) { setAllItems(d); setErr(''); } })
+      .catch(() => {});
     return () => { alive = false; };
   }, [reloadKey]);
 
@@ -265,30 +266,44 @@ export function EatRight() {
 
 export function Reorder() {
   const nav = useNavigate();
-  const { user, favorites, toggleFavorite, replaceCartBulk, notify } = useApp();
-  const [orders, setOrders] = useState(null);
-  const [allRest, setAllRest] = useState([]);
+  const { user, favorites, toggleFavorite, replaceCartBulk, ordersCache, notify } = useApp();
+  const [orders, setOrders] = useState(() => ordersCache || []);
+  const [allRest, setAllRest] = useState(restaurantSummaries);
   const [err, setErr] = useState('');
 
   useEffect(() => {
-    api('/restaurants', { cacheTtl: 60000 }).then(setAllRest).catch(() => {});
+    api('/restaurants', { cacheTtl: 60000 }).then(d => { if (Array.isArray(d) && d.length) setAllRest(d); }).catch(() => {});
     if (user) {
-      api('/orders').then(setOrders).catch(e => setErr(e.message));
+      api('/orders')
+        .then(d => {
+          const map = new Map();
+          (ordersCache || []).forEach(o => map.set(o.id, o));
+          (d || []).forEach(o => map.set(o.id, o));
+          setOrders(Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
+        })
+        .catch(() => setOrders(ordersCache || []));
     } else {
       setOrders([]);
     }
-  }, [user]);
+  }, [user, ordersCache]);
 
   const favRests = useMemo(() => allRest.filter(r => favorites.includes(r.id)), [allRest, favorites]);
 
   const doReorder = async (orderId) => {
+    const fallback = (orders || []).find(o => o.id === orderId);
     try {
       const data = await api(`/orders/${orderId}/reorder`, { method: 'POST' });
       replaceCartBulk(data.rid, data.rname, data.vertical, data.items);
       notify(`Loaded ${data.items.length} item(s) into cart`, 'ok');
       nav('/cart');
-    } catch (e) {
-      notify(e.message, 'err');
+    } catch {
+      if (fallback?.lines?.length) {
+        replaceCartBulk(fallback.rid, fallback.rname || 'Swiggyy', fallback.vertical || 'food', fallback.lines);
+        notify(`Loaded ${fallback.lines.length} item(s) into cart`, 'ok');
+        nav('/cart');
+      } else {
+        notify('Could not reorder this item right now', 'err');
+      }
     }
   };
 
@@ -353,16 +368,16 @@ export function Reorder() {
 export function FoodOnTrain() {
   const nav = useNavigate();
   const { setTrainContext, trainContext, notify } = useApp();
-  const [stations, setStations] = useState([]);
-  const [list, setList] = useState(null);
+  const [stations, setStations] = useState(trainStations);
+  const [list, setList] = useState(() => restaurantSummaries.filter(r => r.isTrain));
   const [pnr, setPnr] = useState(trainContext?.pnr || '');
   const [coach, setCoach] = useState(trainContext?.coach || 'B4 / 32');
   const [stationCode, setStationCode] = useState(trainContext?.stationCode || 'NK');
   const [pnrErr, setPnrErr] = useState('');
 
   useEffect(() => {
-    api('/train/stations', { cacheTtl: 120000 }).then(setStations).catch(() => {});
-    api('/restaurants?tab=train', { cacheTtl: 60000 }).then(setList).catch(() => setList([]));
+    api('/train/stations', { cacheTtl: 120000 }).then(d => { if (Array.isArray(d) && d.length) setStations(d); }).catch(() => {});
+    api('/restaurants?tab=train', { cacheTtl: 60000 }).then(d => { if (Array.isArray(d) && d.length) setList(d); }).catch(() => {});
   }, []);
 
   const applyTrain = (e) => {

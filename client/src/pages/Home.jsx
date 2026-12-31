@@ -6,6 +6,7 @@ import { useCountdown } from '../hooks/useCountdown';
 import { VerticalTabs } from '../components/VerticalTabs';
 import { BrandMark, FoodVisual, VegIcon } from '../components/FoodVisual';
 import { ItemStepper } from '../components/ItemStepper';
+import { initialHomeData, restaurantSummaries } from '../data/catalog';
 
 const SUB_TABS = [
   { id: 'all', label: 'All', icon: '⊞' },
@@ -35,7 +36,7 @@ export default function Home() {
     setVoiceQuery,
   } = useApp();
 
-  const [homeData, setHomeData] = useState(null);
+  const [homeData, setHomeData] = useState(initialHomeData);
   const [q, setQ] = useState('');
   const [cuisine, setCuisine] = useState('');
   const [subTab, setSubTab] = useState('all');
@@ -69,24 +70,31 @@ export default function Home() {
     }
   }, [seenExplore, notifPerm, setModal]);
 
-  // Load Home aggregate & full restaurant catalog once (cached) for 0ms instant filtering
-  const [allRestaurants, setAllRestaurants] = useState(null);
+  // Pre-hydrated catalog for 0ms instant rendering (zero Vercel cold-start delay!), refreshed silently in background
+  const [allRestaurants, setAllRestaurants] = useState(restaurantSummaries);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let alive = true;
     api('/home', { cacheTtl: 60000 })
-      .then(d => { if (alive) setHomeData(d); })
+      .then(d => { if (alive && d?.promos) setHomeData(d); })
       .catch(() => {});
     api('/restaurants', { cacheTtl: 60000 })
-      .then(d => { if (alive) { setAllRestaurants(d); setErr(''); } })
-      .catch(e => { if (alive) setErr(e.message); });
+      .then(d => {
+        if (alive && Array.isArray(d) && d.length) {
+          // Preserve instant dish-level menuText lookup from preloaded catalog
+          const menuMap = new Map(restaurantSummaries.map(x => [x.id, x.menuText]));
+          setAllRestaurants(d.map(r => ({ ...r, menuText: r.menuText || menuMap.get(r.id) || '' })));
+          setErr('');
+        }
+      })
+      .catch(() => {});
     return () => { alive = false; };
   }, [reloadKey]);
 
-  // Instant 0ms client-side filtering via useMemo (no artificial delay or flicker!)
+  // Instant 0ms client-side filtering via useMemo (including dish names!)
   const restaurants = useMemo(() => {
-    if (!allRestaurants) return null;
+    if (!allRestaurants) return [];
     const ql = q.trim().toLowerCase();
     let list = allRestaurants.filter(r => {
       if (cuisine && !r.cuisines.includes(cuisine)) return false;
@@ -98,7 +106,7 @@ export default function Home() {
       if (subTab === 'train' && !r.isTrain) return false;
       if (segFilter === 'min100' && r.maxDisc < 100 && r.discountPct < 50) return false;
       if (segFilter === 'fast' && r.eta > 25) return false;
-      if (ql && !(r.name + ' ' + r.cuisines.join(' ') + ' ' + (r.offer || '')).toLowerCase().includes(ql)) return false;
+      if (ql && !(r.name + ' ' + r.cuisines.join(' ') + ' ' + (r.offer || '') + ' ' + (r.menuText || '')).toLowerCase().includes(ql)) return false;
       return true;
     });
     if (segFilter === 'fast') list = [...list].sort((a, b) => a.eta - b.eta);
@@ -106,28 +114,7 @@ export default function Home() {
     return list;
   }, [allRestaurants, q, cuisine, vegOnly, subTab, segFilter, homeData]);
 
-  // Keep search accurate for dish names by syncing server search on typed query (debounced + AbortController)
-  const [serverDishHits, setServerDishHits] = useState(null);
-  useEffect(() => {
-    const trimmed = q.trim();
-    if (!trimmed) { setServerDishHits(null); return; }
-    const ctrl = new AbortController();
-    const t = setTimeout(() => {
-      const params = new URLSearchParams({
-        q: trimmed,
-        cuisine,
-        veg: vegOnly ? '1' : '0',
-        tab: subTab,
-        filter: segFilter,
-      });
-      api('/restaurants?' + params.toString(), { signal: ctrl.signal })
-        .then(d => { setServerDishHits(d); setErr(''); })
-        .catch(e => { if (e.name !== 'AbortError') setErr(e.message); });
-    }, 150);
-    return () => { ctrl.abort(); clearTimeout(t); };
-  }, [q, cuisine, vegOnly, subTab, segFilter]);
-
-  const visibleRestaurants = q.trim() && serverDishHits ? serverDishHits : restaurants;
+  const visibleRestaurants = restaurants;
 
   // Sticky white sub-tab bar on scroll (mirrors Screenshot 8!)
   const onScroll = (e) => {

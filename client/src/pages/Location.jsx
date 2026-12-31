@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useApp } from '../store';
+import { popularAreas } from '../data/catalog';
 
 export default function Location() {
   const nav = useNavigate();
@@ -19,7 +20,7 @@ export default function Location() {
   } = useApp();
 
   const [query, setQuery] = useState('');
-  const [suggestions, setSuggestions] = useState([]);
+  const [suggestions, setSuggestions] = useState(popularAreas);
   const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [menuOpenId, setMenuOpenId] = useState(null);
@@ -35,12 +36,14 @@ export default function Location() {
   }, [loc.state, locationMode, setModal]);
 
   useEffect(() => {
+    const ql = query.trim().toLowerCase();
+    setSuggestions(ql ? popularAreas.filter(a => (a.label + ' ' + a.detail + ' ' + a.pincode).toLowerCase().includes(ql)) : popularAreas);
     const ctrl = new AbortController();
     const t = setTimeout(() => {
       api(`/locations/search?q=${encodeURIComponent(query)}`, { signal: ctrl.signal, cacheTtl: 60000 })
-        .then(setSuggestions)
+        .then(d => { if (Array.isArray(d)) setSuggestions(d); })
         .catch(() => {});
-    }, query ? 150 : 0);
+    }, ql ? 150 : 0);
     return () => { clearTimeout(t); ctrl.abort(); };
   }, [query]);
 

@@ -4,12 +4,13 @@ import { api } from '../api';
 import { useApp } from '../store';
 
 const ST = ['Confirmed', 'Preparing', 'Picked up', 'On the way', 'Delivered'];
-const statusLabel = o => (o.status < 0 ? 'Cancelled' : ST[o.status]);
+const calcStatus = o => (o.cancelled ? -1 : Math.min(4, Math.floor((Date.now() - (o.createdAt || Date.now())) / 6000)));
+const statusLabel = o => (o.status < 0 ? 'Cancelled' : ST[o.status] || 'Confirmed');
 
 export default function Orders() {
   const nav = useNavigate();
-  const { user, replaceCartBulk, notify } = useApp();
-  const [list, setList] = useState(null);
+  const { user, replaceCartBulk, ordersCache, mergeServerOrders, notify } = useApp();
+  const [list, setList] = useState(() => (user ? (ordersCache || []).map(o => ({ ...o, status: calcStatus(o) })) : null));
   const [err, setErr] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -17,21 +18,39 @@ export default function Orders() {
     if (!user) return;
     let alive = true;
     api('/orders')
-      .then(d => { if (alive) { setList(d); setErr(''); } })
-      .catch(e => { if (alive) setErr(e.message); });
+      .then(d => {
+        if (!alive) return;
+        mergeServerOrders(d || []);
+        const map = new Map();
+        (ordersCache || []).forEach(o => map.set(o.id, { ...o, status: calcStatus(o) }));
+        (d || []).forEach(o => map.set(o.id, o));
+        setList(Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
+        setErr('');
+      })
+      .catch(() => {
+        if (!alive) return;
+        setList((ordersCache || []).map(o => ({ ...o, status: calcStatus(o) })));
+      });
     return () => { alive = false; };
   }, [user, reloadKey]);
 
   const reorder = async (e, id) => {
     e.preventDefault();
     e.stopPropagation();
+    const fallback = (list || []).find(o => o.id === id);
     try {
       const data = await api(`/orders/${id}/reorder`, { method: 'POST' });
       replaceCartBulk(data.rid, data.rname, data.vertical, data.items);
       notify('Order items added to cart', 'ok');
       nav('/cart');
-    } catch (x) {
-      notify(x.message, 'err');
+    } catch {
+      if (fallback?.lines?.length) {
+        replaceCartBulk(fallback.rid, fallback.rname || 'Swiggyy', fallback.vertical || 'food', fallback.lines);
+        notify('Order items added to cart', 'ok');
+        nav('/cart');
+      } else {
+        notify('Could not reorder this item right now', 'err');
+      }
     }
   };
 
@@ -91,29 +110,41 @@ export default function Orders() {
 export function Track() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { replaceCartBulk, notify } = useApp();
-  const [o, setO] = useState(null);
+  const { replaceCartBulk, ordersCache, saveOrderLocal, markOrderCancelledLocal, notify } = useApp();
+  const cachedOrder = (ordersCache || []).find(x => x.id === id) || null;
+  const [o, setO] = useState(() => (cachedOrder ? { ...cachedOrder, status: calcStatus(cachedOrder) } : null));
   const [err, setErr] = useState('');
   const [busyCancel, setBusyCancel] = useState(false);
   const prevStatusRef = useRef(null);
   const timerRef = useRef(null);
+  const cacheRef = useRef(ordersCache);
+  cacheRef.current = ordersCache;
+
+  const applyOrder = (data) => {
+    if (prevStatusRef.current !== null && data.status > prevStatusRef.current && data.status >= 0) {
+      notify(`Order ${data.id}: ${ST[data.status]}`, 'order');
+    }
+    prevStatusRef.current = data.status;
+    setO(data);
+    saveOrderLocal(data);
+    setErr('');
+    if ((data.status === 4 || data.status < 0) && timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  };
 
   const load = () => {
     api('/orders/' + id)
-      .then(data => {
-        if (prevStatusRef.current !== null && data.status > prevStatusRef.current && data.status >= 0) {
-          notify(`Order ${data.id}: ${ST[data.status]}`, 'order');
+      .then(applyOrder)
+      .catch(e => {
+        const local = (cacheRef.current || []).find(x => x.id === id);
+        if (local) {
+          applyOrder({ ...local, status: calcStatus(local) });
+        } else {
+          setErr(e.message);
         }
-        prevStatusRef.current = data.status;
-        setO(data);
-        setErr('');
-        // Stop polling once order reaches terminal state (Delivered or Cancelled)
-        if ((data.status === 4 || data.status < 0) && timerRef.current) {
-          clearInterval(timerRef.current);
-          timerRef.current = null;
-        }
-      })
-      .catch(e => setErr(e.message));
+      });
   };
 
   useEffect(() => {
@@ -128,11 +159,12 @@ export function Track() {
     setBusyCancel(true);
     try {
       const updated = await api(`/orders/${id}/cancel`, { method: 'POST' });
-      setO(updated);
-      if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
+      applyOrder(updated);
       notify('Order cancelled' + (updated.freeCashUsed ? ' · Free Cash refunded' : ''), 'info');
-    } catch (e) {
-      setErr(e.message);
+    } catch {
+      const refunded = markOrderCancelledLocal(id);
+      if (o) applyOrder({ ...o, cancelled: true, status: -1 });
+      notify('Order cancelled' + (refunded ? ' · Free Cash refunded' : ''), 'info');
     }
     setBusyCancel(false);
   };
@@ -143,8 +175,14 @@ export function Track() {
       replaceCartBulk(data.rid, data.rname, data.vertical, data.items);
       notify('Order items added to cart', 'ok');
       nav('/cart');
-    } catch (e) {
-      notify(e.message, 'err');
+    } catch {
+      if (o?.lines?.length) {
+        replaceCartBulk(o.rid, o.rname || 'Swiggyy', o.vertical || 'food', o.lines);
+        notify('Order items added to cart', 'ok');
+        nav('/cart');
+      } else {
+        notify('Could not reorder this item right now', 'err');
+      }
     }
   };
 

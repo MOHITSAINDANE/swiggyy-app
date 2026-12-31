@@ -4,13 +4,14 @@ import { api } from '../api';
 import { useApp } from '../store';
 import { VerticalTabs } from '../components/VerticalTabs';
 import { FoodVisual } from '../components/FoodVisual';
+import { dineoutVenues } from '../data/catalog';
 
 const DATES = ['Today', 'Tomorrow', 'This Weekend'];
 
 export default function Dineout() {
   const nav = useNavigate();
   const { user, activeAddress, setModal, notify } = useApp();
-  const [allVenues, setAllVenues] = useState(null);
+  const [allVenues, setAllVenues] = useState(dineoutVenues);
   const [bookings, setBookings] = useState([]);
   const [q, setQ] = useState('');
   const [veg, setVeg] = useState(false);
@@ -25,8 +26,8 @@ export default function Dineout() {
   useEffect(() => {
     let alive = true;
     api('/dineout', { cacheTtl: 60000 })
-      .then(d => { if (alive) { setAllVenues(d); setErr(''); } })
-      .catch(e => { if (alive) setErr(e.message); });
+      .then(d => { if (alive && Array.isArray(d) && d.length) { setAllVenues(d); setErr(''); } })
+      .catch(() => {});
     return () => { alive = false; };
   }, [reloadKey]);
 

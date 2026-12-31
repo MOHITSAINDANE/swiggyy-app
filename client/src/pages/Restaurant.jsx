@@ -4,12 +4,14 @@ import { api } from '../api';
 import { useApp } from '../store';
 import { FoodVisual, VegIcon } from '../components/FoodVisual';
 import { ItemStepper } from '../components/ItemStepper';
+import { restaurants as localRestaurants } from '../data/catalog';
 
 export default function Restaurant() {
   const { id } = useParams();
   const nav = useNavigate();
   const { favorites, toggleFavorite } = useApp();
-  const [r, setR] = useState(null);
+  const localMatch = useMemo(() => localRestaurants.find(x => x.id === id) || null, [id]);
+  const [r, setR] = useState(localMatch);
   const [vegOnly, setVegOnly] = useState(false);
   const [cat, setCat] = useState('All');
   const [q, setQ] = useState('');
@@ -19,9 +21,12 @@ export default function Restaurant() {
   useEffect(() => {
     let alive = true;
     setErr('');
+    setR(localRestaurants.find(x => x.id === id) || null);
+    setCat('All');
+    setQ('');
     api('/restaurants/' + id, { cacheTtl: 60000 })
-      .then(d => { if (alive) { setR(d); setCat('All'); setQ(''); } })
-      .catch(e => { if (alive) setErr(e.message); });
+      .then(d => { if (alive && d?.id) setR(d); })
+      .catch(e => { if (alive && !localRestaurants.some(x => x.id === id)) setErr(e.message); });
     return () => { alive = false; };
   }, [id, reloadKey]);
 

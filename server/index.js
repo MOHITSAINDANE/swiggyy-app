@@ -45,6 +45,34 @@ martItems.forEach(m => {
 
 const otps = new Map();
 const RIDERS = ['Ravi K.', 'Aman S.', 'Sneha P.', 'Imran Q.', 'Neha D.'];
+const TOKEN_SECRET = process.env.SESSION_SECRET || 'swiggyy-demo-stateless-v1-secret';
+
+const b64u = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
+const signStr = str => crypto.createHmac('sha256', TOKEN_SECRET).update(str).digest('base64url');
+const safeEq = (a, b) => {
+  const ab = Buffer.from(String(a || ''));
+  const bb = Buffer.from(String(b || ''));
+  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+};
+const signPayload = (prefix, payload) => {
+  const body = b64u(payload);
+  return `${prefix}.${body}.${signStr(`${prefix}.${body}`)}`;
+};
+const verifySigned = (prefix, tok) => {
+  if (!tok || typeof tok !== 'string') return null;
+  const parts = tok.split('.');
+  if (parts.length !== 3 || parts[0] !== prefix) return null;
+  const expected = signStr(`${prefix}.${parts[1]}`);
+  if (!safeEq(parts[2], expected)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    if (data.exp && data.exp < Date.now()) return null;
+    return data;
+  } catch {
+    return null;
+  }
+};
+const hashOtp = (phone, otp) => signStr(`otp:${phone}:${otp}`);
 
 const defaultAddresses = () => [
   {
@@ -87,18 +115,41 @@ const wrap = f => (req, res) => {
   }
 };
 
+const resolveTokenUser = (token) => {
+  if (!token) return null;
+  const legacyPhone = db.sessions[token];
+  if (legacyPhone && db.users[legacyPhone]) return ensureUserShape(db.users[legacyPhone]);
+  const signed = verifySigned('sw1', token);
+  if (!signed?.phone) return null;
+  if (!db.users[signed.phone]) {
+    db.users[signed.phone] = ensureUserShape({
+      phone: signed.phone,
+      name: signed.name || 'Swiggyy User',
+      addresses: defaultAddresses(),
+      favorites: [],
+      freeCash: 30,
+      freeCashHistory: [
+        { id: 'fc_welcome', label: 'Welcome Free Cash', amount: 30, ts: Date.now() },
+      ],
+      prefs: defaultPrefs(),
+      lastRewardAt: 0,
+    });
+  }
+  return ensureUserShape(db.users[signed.phone]);
+};
+
 const auth = (req, res, next) => {
   const token = (req.headers.authorization || '').replace('Bearer ', '').trim();
-  const phone = db.sessions[token];
-  if (!phone || !db.users[phone]) return res.status(401).json({ error: 'Please log in again' });
-  req.user = ensureUserShape(db.users[phone]);
+  const user = resolveTokenUser(token);
+  if (!user) return res.status(401).json({ error: 'Please log in again' });
+  req.user = user;
   next();
 };
 
 const optionalAuth = (req, res, next) => {
   const token = (req.headers.authorization || '').replace('Bearer ', '').trim();
-  const phone = db.sessions[token];
-  if (phone && db.users[phone]) req.user = ensureUserShape(db.users[phone]);
+  const user = resolveTokenUser(token);
+  if (user) req.user = user;
   next();
 };
 
@@ -209,11 +260,15 @@ app.use(cors(), express.json());
 // Auth (6-digit OTP + SMS/Call channel)
 app.post('/api/auth/otp', wrap((req, res) => {
   const { phone, channel = 'sms' } = req.body;
-  if (!/^[6-9][0-9]{9}$/.test(String(phone || ''))) {
+  const cleanPhone = String(phone || '');
+  if (!/^[6-9][0-9]{9}$/.test(cleanPhone)) {
     throw new Error('Enter a valid 10-digit mobile number starting with 6-9');
   }
   const otp = String(100000 + crypto.randomInt(900000));
-  otps.set(String(phone), { otp, channel, exp: Date.now() + 5 * 60000 });
+  const exp = Date.now() + 5 * 60000;
+  otps.set(cleanPhone, { otp, channel, exp });
+  // Stateless signed OTP token works seamlessly across Vercel serverless instances & cold starts
+  const otpToken = signPayload('ot1', { phone: cleanPhone, h: hashOtp(cleanPhone, otp), exp });
   res.json({
     message: channel === 'call'
       ? 'Simulated voice call OTP ready (demo only)'
@@ -222,6 +277,7 @@ app.post('/api/auth/otp', wrap((req, res) => {
     digits: 6,
     resendIn: 30,
     demoOtp: otp,
+    otpToken,
   });
 }));
 
@@ -229,8 +285,22 @@ app.post('/api/auth/verify', wrap((req, res) => {
   const phone = String(req.body.phone || '');
   const otp = String(req.body.otp || '').trim();
   const name = String(req.body.name || '').trim();
-  const e = otps.get(phone);
-  if (!e || e.exp < Date.now() || e.otp !== otp) {
+  const otpToken = String(req.body.otpToken || '');
+
+  let valid = false;
+  if (otpToken) {
+    const parsed = verifySigned('ot1', otpToken);
+    if (parsed && parsed.phone === phone && safeEq(parsed.h, hashOtp(phone, otp))) {
+      valid = true;
+    }
+  }
+  if (!valid) {
+    const e = otps.get(phone);
+    if (e && e.exp >= Date.now() && safeEq(e.otp, otp)) {
+      valid = true;
+    }
+  }
+  if (!valid) {
     throw new Error('That 6-digit code is incorrect or has expired');
   }
   otps.delete(phone);
@@ -250,7 +320,12 @@ app.post('/api/auth/verify', wrap((req, res) => {
   } else {
     ensureUserShape(db.users[phone]);
   }
-  const token = crypto.randomBytes(24).toString('hex');
+  const token = signPayload('sw1', {
+    phone,
+    name: db.users[phone].name,
+    iat: Date.now(),
+    exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+  });
   db.sessions[token] = phone;
   save();
   res.json({ token, user: db.users[phone] });

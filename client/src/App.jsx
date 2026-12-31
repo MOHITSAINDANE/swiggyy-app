@@ -28,29 +28,20 @@ function Shell({ withNav = true }) {
 }
 
 export default function App() {
-  const [wide, setWide] = useState(() => {
-    try { return localStorage.getItem('bd_wide') === '1'; } catch { return false; }
-  });
-
-  const toggleWide = () => {
-    setWide(v => {
-      const next = !v;
-      try { localStorage.setItem('bd_wide', next ? '1' : '0'); } catch {}
-      return next;
-    });
-  };
+  // Default to TRUE responsive edge-to-edge layout across phones, tablets & desktop
+  const [phonePreview, setPhonePreview] = useState(false);
 
   return (
-    <div className={`stage ${wide ? 'stage-wide' : ''}`}>
+    <div className={`stage ${phonePreview ? 'stage-preview' : ''}`}>
       <button
         className="view-toggle"
-        onClick={toggleWide}
-        aria-pressed={wide}
-        title="Switch between Mobile and Desktop responsive preview"
+        onClick={() => setPhonePreview(v => !v)}
+        aria-pressed={phonePreview}
+        title="Toggle mobile frame preview on desktop"
       >
-        {wide ? '📱 Mobile View' : '💻 Desktop View'}
+        {phonePreview ? '🖥 Full Responsive' : '📱 Phone Preview'}
       </button>
-      <div className={`phone ${wide ? 'wide' : ''}`}>
+      <div className={`app-shell ${phonePreview ? 'phone-preview' : ''}`}>
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route element={<Shell withNav={false} />}>
